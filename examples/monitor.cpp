@@ -258,13 +258,13 @@ int main(int argc, char *argv[]) {
                 sparkmax.setInternalCANID(can_id);
                 updated.assign(updated.size(), false);
 
-                paramsUpdated = (sparkmax.readParam(param::PARAM_PosConversionFactor, std::chrono::milliseconds(100)) &&
-                    sparkmax.readParam(param::PARAM_VelConversionFactor, std::chrono::milliseconds(100)) &&
-                    sparkmax.readParam(param::PARAM_DutyCyclePosConversionFactor, std::chrono::milliseconds(100)) &&
-                    sparkmax.readParam(param::PARAM_DutyCycleVelConversionFactor, std::chrono::milliseconds(100)) &&
-                    sparkmax.readParam(param::PARAM_DutyCycleInverted, std::chrono::milliseconds(100)) &&
-                    sparkmax.readParam(param::PARAM_ControlType, std::chrono::milliseconds(100)) &&
-                    sparkmax.readParam(param::PARAM_SensorType, std::chrono::milliseconds(100)));
+                paramsUpdated = (sparkmax.readParam(param::PARAM_PosConversionFactor, std::chrono::milliseconds(1000)) &&
+                    sparkmax.readParam(param::PARAM_VelConversionFactor, std::chrono::milliseconds(1000)) &&
+                    sparkmax.readParam(param::PARAM_DutyCyclePosConversionFactor, std::chrono::milliseconds(1000)) &&
+                    sparkmax.readParam(param::PARAM_DutyCycleVelConversionFactor, std::chrono::milliseconds(1000)) &&
+                    sparkmax.readParam(param::PARAM_DutyCycleInverted, std::chrono::milliseconds(1000)) &&
+                    sparkmax.readParam(param::PARAM_ControlType, std::chrono::milliseconds(1000)) &&
+                    sparkmax.readParam(param::PARAM_SensorType, std::chrono::milliseconds(1000)));
                 
                 if (paramsUpdated)
                 {
