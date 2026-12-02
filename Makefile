@@ -1,6 +1,6 @@
 CXX := g++
-CXXFLAGS := -std=c++17 -Iinclude -O2 -g -Wall -Wextra
-LDLIBS := -lncurses
+CXXFLAGS := -std=c++17 -pthread -Iinclude -O2 -g -Wall -Wextra
+LDLIBS := -lncurses -latomic
 
 GENERATED_DIR := bin
 BUILD_DIR := build

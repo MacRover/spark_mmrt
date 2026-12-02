@@ -1,5 +1,7 @@
 #include <iostream>
 #include <vector>
+#include <thread>
+#include <atomic>
 #include <ncurses.h>
 #include "spark_mmrt/device/SparkMax.hpp"
 
@@ -165,20 +167,66 @@ bool enableSelectedStatus(SparkMax& s, bool enabled, uint8_t statusNum)
     return false;
 }
 
+void updateParamLoop(
+    spark_mmrt::can::SocketCanTransport& transport,
+    std::atomic<param::Params>& params, 
+    std::atomic<uint8_t>& id,
+    std::atomic<bool>& active)
+{
+    SparkMax s(transport, id.load());
+
+    param::ParamID paramList[] = {
+        param::PARAM_PosConversionFactor,
+        param::PARAM_VelConversionFactor,
+        param::PARAM_DutyCyclePosConversionFactor,
+        param::PARAM_DutyCycleVelConversionFactor,
+        param::PARAM_DutyCycleInverted,
+        param::PARAM_ControlType,
+        param::PARAM_SensorType
+    };
+    bool pollSuccess;
+
+    while (true)
+    {
+        s.setInternalCANID(id.load());
+        pollSuccess = true;
+        for (param::ParamID pid : paramList)
+        {
+            if (!s.readParam(pid, std::chrono::milliseconds(1000)))
+            {
+                active = false;
+                pollSuccess = false;
+                break;
+            }
+        }
+        if (pollSuccess)
+        {
+            params = s.getParams();
+            active = true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+    }
+}
+
 int main(int argc, char *argv[]) {
-    spark_mmrt::can::SocketCanTransport transport;
+    // We require a separate transport for the parameter thread
+    // That way, we don't have to worry about synchronization and blocking
+    // the main loop whilst reading parameters 
+    spark_mmrt::can::SocketCanTransport transport, paramTransport;
     if (argc > 1)
     {
         std::string interface = argv[1];
         transport.open(interface);
+        paramTransport.open(interface);
     }
     else
     {
         transport.open(CAN_INTERFACE);
+        paramTransport.open(CAN_INTERFACE);
     }
 
     uint8_t id_digits = 0;
-    uint8_t can_id = 0;
+    std::atomic<uint8_t> can_id{0};
     SparkMax sparkmax(transport, can_id);
 
     initscr();
@@ -204,17 +252,25 @@ int main(int argc, char *argv[]) {
     }
 
     bool deviceChanged = false;
-    std::vector<bool> updated(10, false);
-    bool paramsUpdated = false;
+    std::vector<bool> updated(9, false);
     uint8_t status_cursor = 0;
-    param::Params params;
-    memset(&params, 0, sizeof(params));
+    std::atomic<param::Params> params{param::Params{}};
+    std::atomic<bool> deviceActive{false};
+
+    std::thread paramUpdateThread(
+        updateParamLoop,
+        std::ref(paramTransport),
+        std::ref(params), 
+        std::ref(can_id), 
+        std::ref(deviceActive)
+    );
+    paramUpdateThread.detach();
 
     while (transport.isOpen())
     {
         werase(main_win);
         drawWindow(main_win, id_win, status_win);
-        mvwprintw(id_win, 1, 4, "%d", can_id);
+        mvwprintw(id_win, 1, 4, "%d", can_id.load());
 
         int ch = wgetch(id_win);
         if (ch != ERR)
@@ -241,13 +297,13 @@ int main(int argc, char *argv[]) {
             }
             else if (id_digits < 2 && '0' <= ch && ch <= '9')
             {
-                can_id = can_id * 10 + (ch - '0');
+                can_id = can_id.load() * 10 + (ch - '0');
                 deviceChanged = true;
                 id_digits++;
             }
             else if (id_digits > 0 && ch == KEY_BACKSPACE)
             {
-                can_id = can_id / 10;
+                can_id = can_id.load() / 10;
                 deviceChanged = true;
                 id_digits--;
             }
@@ -255,21 +311,8 @@ int main(int argc, char *argv[]) {
             if (deviceChanged)
             {
                 deviceChanged = false;
-                sparkmax.setInternalCANID(can_id);
+                deviceActive = false;
                 updated.assign(updated.size(), false);
-
-                paramsUpdated = (sparkmax.readParam(param::PARAM_PosConversionFactor, std::chrono::milliseconds(1000)) &&
-                    sparkmax.readParam(param::PARAM_VelConversionFactor, std::chrono::milliseconds(1000)) &&
-                    sparkmax.readParam(param::PARAM_DutyCyclePosConversionFactor, std::chrono::milliseconds(1000)) &&
-                    sparkmax.readParam(param::PARAM_DutyCycleVelConversionFactor, std::chrono::milliseconds(1000)) &&
-                    sparkmax.readParam(param::PARAM_DutyCycleInverted, std::chrono::milliseconds(1000)) &&
-                    sparkmax.readParam(param::PARAM_ControlType, std::chrono::milliseconds(1000)) &&
-                    sparkmax.readParam(param::PARAM_SensorType, std::chrono::milliseconds(1000)));
-                
-                if (paramsUpdated)
-                {
-                    params = sparkmax.getParams();
-                }
             }
         }
 
@@ -291,7 +334,7 @@ int main(int argc, char *argv[]) {
         {
             auto &frame = *f;
             uint8_t device = uint8_t(frame.arbId & 0x03F);
-            if (device == can_id)
+            if (device == can_id.load())
             {
                 int ret = sparkmax.processFrame(frame);
                 if (ret >= 0)
@@ -325,7 +368,7 @@ int main(int argc, char *argv[]) {
         HIGHLIGHT_VALIDITY(updated[7], printStatus7(main_win, s7, rowIdx, colIdx));
         HIGHLIGHT_VALIDITY(updated[8], printStatus8(main_win, s8, rowIdx, colIdx));
 
-        HIGHLIGHT_VALIDITY(paramsUpdated, printParams(main_win, params, rowIdx, colIdx));
+        HIGHLIGHT_VALIDITY(deviceActive.load(), printParams(main_win, params.load(), rowIdx, colIdx));
 
         if (has_colors())
         {
